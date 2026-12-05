@@ -45,14 +45,12 @@
   "main": "./dist/extension.js",
   "contributes": {
     "viewsContainers": {
-      "activitybar": [
+      "secondarySidebar": [
         {
           "id": "devin",
           "title": "Devin",
           "icon": "resources/activity-icon.svg"
-        }
-      ],
-      "secondarySidebar": [
+        },
         {
           "id": "devinMaximized",
           "title": "Devin",
