@@ -44,7 +44,7 @@ import { paintedReplay, recordPainted } from "./transcriptLog";
 import { StatusBar } from "../ui/statusBar";
 import { checkHealth, CliHealth, loginShellEnv } from "../cli/locate";
 import { cachedFamilies, familyOf, listModelFamilies, ModelFamily } from "../cli/models";
-import { lockOwner, removeLock } from "../cli/sessionLocks";
+import { endProcess, leftoverWindowAgent, lockOwner, removeLock } from "../cli/sessionLocks";
 import { withQueryClient } from "../acp/queryClient";
 
 // One live session: its own `devin acp` process and terminal manager, plus the
@@ -2169,6 +2169,12 @@ export class ChatController implements AcpHost {
       const owner = lockOwner(id);
       if (!owner.locked) {
         removeLock(id); // stale lock, dead owner: reclaim and retry
+        return await attempt();
+      }
+      if (owner.pid && leftoverWindowAgent(owner.pid)) {
+        this.log(`[takeover] ending ${id}'s agent ${owner.pid} left by a previous window`);
+        await endProcess(owner.pid);
+        removeLock(id);
         return await attempt();
       }
       const decision = await this.askTakeover(id, owner.pid);

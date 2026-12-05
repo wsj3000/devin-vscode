@@ -17,6 +17,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawn } = require("node:child_process");
 const { createChat, cleanup } = require("./chat-harness");
 
 // The fake agent is a `/bin/sh` wrapper, so the CLI resolver cannot run it on Windows:
@@ -1247,6 +1248,41 @@ test("resolving a takeover clears its timeout", async () => {
     global.setTimeout = setTimeout;
     global.clearTimeout = clearTimeout;
     await h.dispose();
+  }
+});
+
+test("a session locked by an agent a previous window left is taken over without asking", { skip: process.platform !== "linux" }, async () => {
+  // Code-server's old extension host keeps its agent, and the lock names that agent. It
+  // is simulated by a process whose argv marks it as an extension host and which starts
+  // the agent as its child, the way the real host does.
+  const dataHome = fs.mkdtempSync(path.join(os.tmpdir(), "devin-data-"));
+  const savedDataHome = process.env.XDG_DATA_HOME;
+  process.env.XDG_DATA_HOME = dataHome;
+  const host = spawn(process.execPath, ["-e", 'const { spawn } = require("child_process"); const agent = spawn("sleep", ["30"], { stdio: "ignore" }); console.log(agent.pid); setInterval(() => {}, 1000);', "--", "--type=extensionHost"], { stdio: ["ignore", "pipe", "inherit"] });
+  const agentPid = await new Promise((resolve) => host.stdout.once("data", (chunk) => resolve(Number(String(chunk).trim()))));
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const first = createChat();
+  try {
+    await first.ready();
+    const id = await first.startChat("left behind by the old window");
+    await first.dispose();
+    const locks = path.join(dataHome, "devin", "cli", "session_locks");
+    fs.mkdirSync(locks, { recursive: true });
+    fs.writeFileSync(path.join(locks, `${id}.lock`), String(agentPid));
+
+    const next = createChat({ storage: first.storage, cwd: first.cwd, busyLoads: 1 });
+    await next.ready();
+    next.send({ type: "loadSession", id });
+    await next.until(() => next.agentSaw("session/load").length === 2, 8000);
+    assert.strictEqual(next.postsOf("lockConflict").length, 0, "nobody is asked");
+    assert.strictEqual(alive(agentPid), false, "the old agent is ended");
+    assert.strictEqual(next.agentSaw("session/load").length, 2, "the first load was refused as running and the second succeeded");
+    assert.strictEqual(next.liveChats(), 1, "the session is open in this window");
+    await next.dispose();
+  } finally {
+    host.kill("SIGKILL");
+    process.env.XDG_DATA_HOME = savedDataHome;
+    if (savedDataHome === undefined) delete process.env.XDG_DATA_HOME;
   }
 });
 

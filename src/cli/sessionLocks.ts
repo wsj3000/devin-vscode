@@ -72,6 +72,56 @@ export function removeLock(sessionId: string): void {
   }
 }
 
+// Whether a lock owner is an agent left behind by a previous window: its parent is
+// an extension host that is not this one. Code-server starts a new extension host on
+// a browser refresh while the old one lives on for a while, and its agent keeps the
+// session locked. Linux only, where the owner's parent is read from /proc.
+export function leftoverWindowAgent(pid: number): boolean {
+  if (process.platform !== "linux") {
+    return false;
+  }
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+    if (ppid === process.pid) {
+      return false;
+    }
+    return fs.readFileSync(`/proc/${ppid}/cmdline`, "utf8").includes("--type=extensionHost");
+  } catch {
+    return false;
+  }
+}
+
+function signal(pid: number, sig: NodeJS.Signals): void {
+  try {
+    process.kill(pid, sig);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ESRCH") {
+      throw err;
+    }
+  }
+}
+
+async function waitForExit(pid: number, ms: number): Promise<boolean> {
+  for (let waited = 0; waited < ms; waited += 100) {
+    if (!isPidAlive(pid)) {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return !isPidAlive(pid);
+}
+
+// Stop a process: SIGTERM, then SIGKILL if it is still alive after a grace period.
+export async function endProcess(pid: number): Promise<void> {
+  signal(pid, "SIGTERM");
+  if (await waitForExit(pid, 5000)) {
+    return;
+  }
+  signal(pid, "SIGKILL");
+  await waitForExit(pid, 2000);
+}
+
 // Remove lock files whose owning PID is no longer alive. Returns how many were
 // swept. Safe: a dead-PID lock is garbage the CLI would overwrite anyway, and
 // a live owner (including EPERM) is left untouched.

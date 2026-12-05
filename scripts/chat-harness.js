@@ -119,6 +119,7 @@ const configOptions = () => [
     options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }]
   }
 ];
+let busyLoads = num("DV_BUSY_LOADS");
 let buf = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
@@ -171,6 +172,11 @@ async function respond(msg) {
       break;
     case "session/load":
       await delay(num("DV_LOAD_DELAY"));
+      if (busyLoads > 0) {
+        busyLoads--;
+        send({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "Session " + msg.params.sessionId + " cannot be resumed because it is currently running." } });
+        break;
+      }
       reply({});
       break;
     case "session/prompt":
@@ -221,6 +227,7 @@ function webviewDouble(posted) {
  * which is how a test gets inside the window between asking for something and it
  * arriving. `opts.storage` and `opts.cwd` reuse another harness's directories, which is
  * how a reload is written. `opts.config` overrides the settings the controller reads.
+ * `opts.busyLoads` makes that many session/load calls fail as "currently running".
  */
 function createChat(opts = {}) {
   const { ChatController, SessionStore, ChangeTracker } = load();
@@ -247,6 +254,7 @@ function createChat(opts = {}) {
     DV_LOAD_DELAY: String(opts.loadDelay || 0),
     DV_PROMPT_DELAY: String(opts.promptDelay || 0),
     DV_STEPS_DELAY: String(opts.stepsDelay || 0),
+    DV_BUSY_LOADS: String(opts.busyLoads || 0),
     DV_DOCUMENT_LIFECYCLE: opts.documentLifecycle ? "1" : "",
     DV_COMMANDS: JSON.stringify(opts.commands || []),
     DV_LIST_SESSIONS: JSON.stringify(opts.sessions || [])
