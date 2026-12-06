@@ -8,6 +8,18 @@ the commit messages carry the detail.
 > locally. The builds between 0.6.65 and 0.6.91 reached the Marketplace together
 > in 0.6.92.
 
+## [10000.13.16] - 2026-12-05
+
+Coder fork versions start at major 10000, above every upstream version.
+
+### Highlights
+- Open the chat in the secondary sidebar by default.
+- Keep sessions running when the window closes or reloads by default.
+- Reopen a chat after a page refresh without waiting for the previous window.
+
+### Under the hood
+- Log each background daemon's clients, requests and agent output to a file.
+
 ## [0.13.16] - 2026-11-02
 
 ### Highlights
