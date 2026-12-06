@@ -123,13 +123,13 @@ Long running commands can continue in the background while Devin works on the ne
 
 ## Keep a session running after closing the window
 
-By default, closing or reloading the VS Code window stops its Devin sessions and commands. On Linux and macOS, disable `devin.stopSessionsOnWindowClose` before starting or reopening a session to run it in an independent background process.
+By default, Devin sessions and their commands keep running when the VS Code window closes or reloads. On Linux and macOS, a new or reopened session runs in an independent background process, and reopening the conversation reconnects to it. To stop sessions with the window instead, set `devin.stopSessionsOnWindowClose` to `true` before starting or reopening a session.
 
 Open **Devin: Open Settings**, then **General > Idle sessions and window close** to change the window close toggle, idle keep alive time and maximum idle sessions together. The scope picker chooses Global or Workspace settings. Workspace values apply to all folders. These controls save to VS Code settings and reflect changes made in its Settings editor too. You can also edit the value directly:
 
 ```json
 {
-  "devin.stopSessionsOnWindowClose": false
+  "devin.stopSessionsOnWindowClose": true
 }
 ```
 

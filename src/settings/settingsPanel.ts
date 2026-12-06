@@ -30,7 +30,7 @@ import { listModelFamilies } from "../cli/models";
 const EXTENSION_ID = "wsj3000.devin-vscode";
 
 const SESSION_DEFAULTS: Record<string, boolean | number> = {
-  stopSessionsOnWindowClose: true,
+  stopSessionsOnWindowClose: false,
   idleSessionKeepAliveMinutes: 1440,
   maxIdleSessions: 10
 };

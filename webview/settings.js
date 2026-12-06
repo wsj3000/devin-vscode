@@ -948,7 +948,7 @@
     };
     return group("Idle sessions and window close", [
       empty("Saved to VS Code Global or Workspace settings. Workspace values apply to all folders."),
-      row("stopSessionsOnWindowClose", "Stop sessions on window close", true, "On by default. Turn off before starting or reopening a session to keep it running after closing or refreshing the editor. Pending permissions wait for reconnection. Workspace stops and restarts still interrupt tasks."),
+      row("stopSessionsOnWindowClose", "Stop sessions on window close", false, "Off by default, so sessions keep running after closing or refreshing the editor. Turn on to stop them with the window. Applies to sessions started or reopened after the change. Pending permissions wait for reconnection. Workspace stops and restarts still interrupt tasks."),
       row("idleSessionKeepAliveMinutes", "Idle session keep alive (minutes)", 1440, "Keep idle sessions for 24 hours by default. Set 0 for no time limit. Running tasks are never reclaimed. Detached sessions are reclaimed only after reconnection."),
       row("maxIdleSessions", "Maximum idle sessions", 10, "Keep up to 10 idle sessions by default. Set 0 for no limit. Applies while sessions are attached to the editor.")
     ]);

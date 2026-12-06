@@ -835,7 +835,7 @@ export class ChatController implements AcpHost {
   }
 
   private keepOnWindowClose(rt: Runtime): boolean {
-    return rt.client.isPersistent && !this.cfg().get<boolean>("stopSessionsOnWindowClose", true);
+    return rt.client.isPersistent && !this.cfg().get<boolean>("stopSessionsOnWindowClose", false);
   }
 
   // Stop one runtime in order: cancel the turn so the agent can stop cleanly,
@@ -1149,7 +1149,7 @@ export class ChatController implements AcpHost {
       env: this.clientEnv(),
       extraArgs: this.extraArgs(),
       diagnostics: this.cfg().get<boolean>("editorContext.diagnostics", true),
-      persistent: this.cfg().get<boolean>("stopSessionsOnWindowClose", true) ? undefined : {
+      persistent: this.cfg().get<boolean>("stopSessionsOnWindowClose", false) ? undefined : {
         script: path.join(this.context.extensionUri.fsPath, "dist", "persistentAgent.js"), sessionId
       }
     });

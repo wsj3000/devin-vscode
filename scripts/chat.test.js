@@ -677,7 +677,7 @@ test("a message written while a chat wakes is sent once it is awake", posixOnly,
   // it waits in the queue. Opening a chat drains that queue on the way out and waking
   // one did not, so the message sat there until some later turn happened to end: sent
   // out of order, or never, from a chat whose composer had gone quiet.
-  const h = createChat({ promptDelay: 150 });
+  const h = createChat({ promptDelay: 150, config: { stopSessionsOnWindowClose: true } });
   await h.ready();
   const id = await h.startChat("first");
   await h.until(() => prompts(h).length === 1, 6000);
@@ -702,7 +702,7 @@ test("a message goes to the chat it was written in, not the one opened while it 
   // The same shape as every other bug here: the send waits for the wake, and the code
   // after the await asked what was on screen by then. Writing into a chat, then opening
   // another while it wakes, used to send the message to that other chat's agent.
-  const h = createChat({ promptDelay: 150 });
+  const h = createChat({ promptDelay: 150, config: { stopSessionsOnWindowClose: true } });
   await h.ready();
   const woken = await h.startChat("the chat with the message");
   await h.until(() => prompts(h).length === 1, 6000);
@@ -946,7 +946,7 @@ test("a visible session list revalidates after its surface returns", posixOnly, 
 });
 
 test("a direct send wakes a visible retained transcript without clearing it", posixOnly, async () => {
-  const h = createChat({ promptDelay: 150 });
+  const h = createChat({ promptDelay: 150, config: { stopSessionsOnWindowClose: true } });
   await h.ready();
   const id = await h.startChat("first");
   await h.until(() => h.postsOf("busy").some((m) => m.value === false), 5000);
@@ -966,7 +966,7 @@ test("a direct send wakes a visible retained transcript without clearing it", po
 });
 
 test("a queued send does not wait for the wake checkpoint query", posixOnly, async () => {
-  const h = createChat({ promptDelay: 100, stepsDelay: 1000 });
+  const h = createChat({ promptDelay: 100, stepsDelay: 1000, config: { stopSessionsOnWindowClose: true } });
   await h.ready();
   const id = await h.startChat("first");
   await h.until(() => h.postsOf("busy").some((m) => m.value === false), 5000);
@@ -986,7 +986,7 @@ test("a queued send does not wait for the wake checkpoint query", posixOnly, asy
 });
 
 test("a queued send does not wait for the load checkpoint query", posixOnly, async () => {
-  const h = createChat({ promptDelay: 100, stepsDelay: 1000 });
+  const h = createChat({ promptDelay: 100, stepsDelay: 1000, config: { stopSessionsOnWindowClose: true } });
   await h.ready();
   const id = await h.startChat("first");
   await h.until(() => h.postsOf("busy").some((m) => m.value === false), 5000);
@@ -1144,12 +1144,14 @@ test("an idle handover replays retained terminal output", posixOnly, async () =>
 });
 
 test("a cold surface lists sessions through another surface's live ACP client", posixOnly, async () => {
-  const source = createChat();
+  const source = createChat({ config: { stopSessionsOnWindowClose: true } });
   await source.ready();
   await source.startChat("keep the agent live");
   const target = createChat({
+    config: { stopSessionsOnWindowClose: true },
     surfaceHost: {
       sessionListClient: () => source.controller.sessionListClient(),
+      owner: () => undefined,
       elsewhere: () => [],
       statuses: () => ({}),
       titlesChanged: () => {}
@@ -1261,7 +1263,7 @@ test("a session locked by an agent a previous window left is taken over without 
   const host = spawn(process.execPath, ["-e", 'const { spawn } = require("child_process"); const agent = spawn("sleep", ["30"], { stdio: "ignore" }); console.log(agent.pid); setInterval(() => {}, 1000);', "--", "--type=extensionHost"], { stdio: ["ignore", "pipe", "inherit"] });
   const agentPid = await new Promise((resolve) => host.stdout.once("data", (chunk) => resolve(Number(String(chunk).trim()))));
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  const first = createChat();
+  const first = createChat({ config: { stopSessionsOnWindowClose: true } });
   try {
     await first.ready();
     const id = await first.startChat("left behind by the old window");
@@ -1270,7 +1272,7 @@ test("a session locked by an agent a previous window left is taken over without 
     fs.mkdirSync(locks, { recursive: true });
     fs.writeFileSync(path.join(locks, `${id}.lock`), String(agentPid));
 
-    const next = createChat({ storage: first.storage, cwd: first.cwd, busyLoads: 1 });
+    const next = createChat({ storage: first.storage, cwd: first.cwd, busyLoads: 1, config: { stopSessionsOnWindowClose: true } });
     await next.ready();
     next.send({ type: "loadSession", id });
     await next.until(() => next.agentSaw("session/load").length === 2, 8000);
@@ -2191,14 +2193,22 @@ test("a reopened window discovers detached running and idle sessions without loa
   }
 });
 
-test("the default window policy still stops direct sessions", posixOnly, async () => {
-  const h = createChat({ promptDelay: 700 });
+test("a window policy that stops sessions still stops direct sessions", posixOnly, async () => {
+  const h = createChat({ promptDelay: 700, config: { stopSessionsOnWindowClose: true } });
   const id = await h.startChat("stop when the window closes");
   const client = h.controller.runtimes.get(id).client;
   await h.controller.shutdown();
   assert.strictEqual(client.isPersistent, false);
   assert.strictEqual(client.hasExited(), true);
   await h.dispose();
+});
+
+test("sessions keep running when the window closes by default", posixOnly, async () => {
+  const h = createChat({ promptDelay: 700 });
+  const id = await h.startChat("keep running when the window closes");
+  const client = h.controller.runtimes.get(id).client;
+  await h.controller.shutdown();
+  assert.strictEqual(client.isPersistent, true);
 });
 
 test.after(() => cleanup());

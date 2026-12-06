@@ -21,6 +21,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { execFileSync } = require("child_process");
 const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
@@ -398,9 +399,28 @@ function createChat(opts = {}) {
 // teardown is not the test's responsibility.
 const built = new Set();
 
+// A persistent session's daemon outlives its harness on purpose (a reload reattaches to
+// it), so it is stopped here by the path it was started with: its own argv, and the
+// fake agent it runs, both name this run's directory.
+function stopRunProcesses() {
+  let lines = [];
+  try {
+    lines = execFileSync("ps", ["-eo", "pid=,args="], { encoding: "utf8" }).split("\n");
+  } catch {
+    return;
+  }
+  for (const line of lines) {
+    const match = line.trim().match(/^(\d+)\s+(.*)$/);
+    if (match && Number(match[1]) !== process.pid && match[2].includes(TMP)) {
+      try { process.kill(Number(match[1]), "SIGTERM"); } catch {}
+    }
+  }
+}
+
 async function cleanup() {
   await Promise.all([...built].map((h) => h.dispose().catch(() => {})));
   built.clear();
+  stopRunProcesses();
   fs.rmSync(TMP, { recursive: true, force: true });
 }
 
