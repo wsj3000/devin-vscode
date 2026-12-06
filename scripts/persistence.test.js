@@ -19,7 +19,7 @@ const backgroundBundle = path.join(TMP, "background.js");
 esbuild.buildSync({ entryPoints: [path.join(ROOT, "src/acp/backgroundAgents.ts")], outfile: backgroundBundle,
   bundle: true, platform: "node", format: "cjs", logLevel: "error" });
 const { scanBackgroundAgents, readBackgroundAgent, stopBackgroundAgent } = require(backgroundBundle);
-const { persistenceLocation } = (() => {
+const { persistenceLocation, sessionIndex } = (() => {
   const file = path.join(TMP,"paths.js");
   esbuild.buildSync({entryPoints:[path.join(ROOT,"src/acp/persistentPaths.ts")],outfile:file,bundle:true,platform:"node",format:"cjs",logLevel:"error"});
   return require(file);
@@ -273,6 +273,35 @@ test('passive discovery sees waiting input without answering it and rejects sock
  await assert.rejects(readBackgroundAgent(link),/permissions/);
  assert.equal((await scanBackgroundAgents(h.base)).length,1);
  await stopBackgroundAgent(waiting);
+});
+
+test('the detached Devin logs its start, clients and requests without their contents',posix,async t=>{
+ const h=fixture(t),a=h.client();await a.initialize();const s=await a.newSession(h.cwd);
+ const {root}=persistenceLocation(h.cwd,h.cli,undefined,h.base);
+ const [name]=fs.readdirSync(root).filter(n=>n.endsWith('.log'));
+ const file=path.join(root,name),read=()=>fs.readFileSync(file,'utf8');
+ assert.match(read(),/\[daemon\] start pid=\d+ key=[a-f0-9-]{36} cli=.*devin/);
+ assert.match(read(),/\[agent\] spawned pid=\d+/);
+ assert.match(read(),/\[client\] connected, 1 attached/);
+ assert.match(read(),/\[request\] session\/new id=\d+ sent/);
+ assert.match(read(),/\[response\] session\/new id=\d+ ok in \d+ms/);
+ assert.match(read(),new RegExp(`\\[session\\] ${s.sessionId} opened by session/new`));
+ assert.doesNotMatch(read(),/mcpServers/,'request params are not logged');
+ await a.detach();
+ await until(()=>read().includes('[client] disconnected, 0 attached'));
+});
+
+test('the detached Devin moves its log aside once it passes 5 MiB',posix,async t=>{
+ const h=fixture(t),key='11111111-2222-4333-8444-555555555555';
+ const {root}=persistenceLocation(h.cwd,h.cli,undefined,h.base);
+ fs.mkdirSync(root,{recursive:true,mode:0o700});
+ fs.writeFileSync(path.join(root,`${key}.log`),'x'.repeat(5*1024*1024+1));
+ fs.writeFileSync(sessionIndex(root,'rotation-session'),JSON.stringify({sessionId:'rotation-session',key}),{mode:0o600});
+ const a=h.client('rotation-session');await a.initialize();await a.newSession(h.cwd);
+ const file=path.join(root,`${key}.log`);
+ assert.strictEqual(fs.statSync(`${file}.1`).size,5*1024*1024+1,'the full file is kept as .1');
+ assert.ok(fs.statSync(file).size<4096,'the new log starts small');
+ assert.match(fs.readFileSync(file,'utf8'),/\[daemon\] start pid=/);
 });
 
 test.after(()=>fs.rmSync(TMP,{recursive:true,force:true}));

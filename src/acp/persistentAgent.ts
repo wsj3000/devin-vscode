@@ -5,7 +5,7 @@ import { spawn, ChildProcessWithoutNullStreams } from "child_process";
 import { JsonRpcConnection } from "./connection";
 import { TerminalManager } from "./terminal";
 import { cliCommand } from "../cli/locate";
-import { agentSocket, privateDirectory, sessionIndex } from "./persistentPaths";
+import { agentLog, agentSocket, privateDirectory, sessionIndex } from "./persistentPaths";
 import { readAgentFile, writeAgentFile } from "./agentFiles";
 import { HISTORY_LIMIT_BYTES, ReplayHistory } from "./replayHistory";
 
@@ -13,9 +13,40 @@ const MAX_BUFFERED_OUTPUT = 64 * 1024 * 1024;
 const MAX_FRAME = 8 * 1024 * 1024;
 const STATUS = "_devin.persist/status";
 const STOP = "_devin.persist/stop";
+const LOG_LIMIT_BYTES = 5 * 1024 * 1024;
+const SLOW_REQUEST_MS = 30_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Peer = { socket: net.Socket; ready: boolean; replaying?: boolean; deferred: string[]; deferredBytes: number };
 type Callback = { method: string; params: any; resolve: (value: unknown) => void; reject: (error: Error) => void; peer?: Peer; id?: number };
+
+// One log per daemon, beside its socket. It only ever holds the current file and the
+// one before it, so a broker that runs for days cannot fill the disk.
+class DaemonLog {
+  private size = 0;
+
+  constructor(private readonly file: string) {
+    try { this.size = fs.statSync(file).size; } catch { /* no log yet */ }
+    this.rotateIfFull();
+  }
+
+  write(tag: string, message: string): void {
+    const line = `${new Date().toISOString()} [${tag}] ${message}\n`;
+    this.rotateIfFull();
+    try {
+      fs.appendFileSync(this.file, line, { mode: 0o600 });
+      this.size += Buffer.byteLength(line);
+    } catch { /* a log that cannot be written must not stop the broker */ }
+  }
+
+  private rotateIfFull(): void {
+    if (this.size <= LOG_LIMIT_BYTES) return;
+    try { fs.renameSync(this.file, `${this.file}.1`); } catch { /* nothing to move */ }
+    this.size = 0;
+  }
+}
+let daemonLog: DaemonLog | undefined;
+
+const clip = (text: unknown, length = 300): string => String(text).slice(0, length);
 
 class Agent {
   private child: ChildProcessWithoutNullStreams;
@@ -35,20 +66,53 @@ class Agent {
   private stopping = false;
   private terminalIds: string[] = [];
 
-  constructor(private root: string, private key: string, private cli: string, private args: string[], private cwd: string) {
+  constructor(private root: string, private key: string, private cli: string, private args: string[], private cwd: string, private log: DaemonLog) {
     const command = cliCommand(cli, ["acp", ...args]);
     this.child = spawn(command.file, command.args, {
       cwd, env: process.env, stdio: ["pipe", "pipe", "pipe"], shell: command.shell,
       detached: process.platform !== "win32", windowsHide: true
     }) as ChildProcessWithoutNullStreams;
+    log.write("agent", `spawned pid=${this.child.pid}`);
     this.terminals = new TerminalManager(process.env, cwd, (terminalId, output, exitStatus) => {
       this.publish("_devin.persist/terminalOutput", { sessionId: this.sessionId, terminalId, output, exitStatus });
     });
     this.rpc = new JsonRpcConnection(this.child,
       (method, params) => this.callback(method, params),
       (method, params) => this.publish(method, params));
-    this.child.on("error", () => void this.shutdown());
-    this.child.on("exit", () => void this.shutdown());
+    let stderr = "";
+    this.child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+      let index: number;
+      while ((index = stderr.indexOf("\n")) >= 0) {
+        const line = stderr.slice(0, index).trim();
+        stderr = stderr.slice(index + 1);
+        if (line) log.write("agent-stderr", clip(line, 500));
+      }
+      if (stderr.length > 8192) { log.write("agent-stderr", clip(stderr, 500)); stderr = ""; }
+    });
+    this.child.on("error", (error) => void this.shutdown(`agent error: ${clip(error.message)}`));
+    this.child.on("exit", (code, signal) => void this.shutdown(`agent exited code=${code} signal=${signal}`));
+  }
+
+  // Forward one frontend request and log how it went. Only the method, the id the
+  // frontend used, the timing and any error go to the log: never the params or result.
+  private forward<T>(id: unknown, method: string, params: unknown, timeoutMs?: number): Promise<T> {
+    const started = Date.now();
+    this.log.write("request", `${method} id=${id} sent`);
+    const slow = setTimeout(() => this.log.write("slow", `${method} id=${id} unanswered after ${Date.now() - started}ms`), SLOW_REQUEST_MS);
+    slow.unref?.();
+    return this.rpc.request<T>(method, params, timeoutMs).then(
+      (result) => {
+        clearTimeout(slow);
+        this.log.write("response", `${method} id=${id} ok in ${Date.now() - started}ms`);
+        return result;
+      },
+      (error: Error & { code?: number }) => {
+        clearTimeout(slow);
+        this.log.write("response", `${method} id=${id} error in ${Date.now() - started}ms code=${error.code} ${clip(error.message)}`);
+        throw error;
+      }
+    );
   }
 
   private send(peer: Peer, message: any): void {
@@ -169,7 +233,7 @@ class Agent {
       if (method === STOP) {
         if (this.owner && this.owner !== peer) throw new Error("The session is controlled by another window.");
         reply({ stopped: true });
-        setTimeout(() => void this.shutdown(), 25);
+        setTimeout(() => void this.shutdown("stop requested by a frontend"), 25);
         return;
       }
       if (method === "initialize") {
@@ -177,7 +241,7 @@ class Agent {
         if (this.init && fingerprint !== this.initParams) throw new Error("Devin background capabilities differ. Finish the old session before changing this setting.");
         if (!this.init) {
           this.initParams = fingerprint;
-          this.init = this.rpc.request(method, params, 60_000).catch((error) => { this.init = undefined; throw error; });
+          this.init = this.forward(id, method, params, 60_000).catch((error) => { this.init = undefined; throw error; });
         }
         const result = await this.init;
         peer.ready = true;
@@ -234,10 +298,11 @@ class Agent {
       }
       if (id === undefined) { this.rpc.notify(method, params); return; }
       try {
-        const result: any = await this.rpc.request(method, params,
+        const result: any = await this.forward(id, method, params,
           method === "session/prompt" ? undefined : method === "session/new" || method === "session/load" ? 180_000 : 30_000);
         if (method === "session/new" || method === "session/load") {
           this.sessionId = result.sessionId || params.sessionId;
+          this.log.write("session", `${this.sessionId} opened by ${method}`);
           this.opened = result;
           this.sessionParams = params;
           this.claim(peer);
@@ -266,6 +331,7 @@ class Agent {
   accept(socket: net.Socket): void {
     const peer: Peer = { socket, ready: false, deferred: [], deferredBytes: 0 };
     this.peers.add(peer);
+    this.log.write("client", `connected, ${this.peers.size} attached`);
     let buffer = "";
     socket.setEncoding("utf8");
     socket.on("data", (data: string) => {
@@ -280,6 +346,7 @@ class Agent {
     });
     const gone = () => {
       this.peers.delete(peer);
+      this.log.write("client", `disconnected, ${this.peers.size} attached`);
       if (this.owner === peer) this.owner = undefined;
       for (const request of this.callbacks) {
         if (request.peer !== peer) continue;
@@ -294,9 +361,10 @@ class Agent {
     socket.on("error", () => socket.destroy());
   }
 
-  async shutdown(): Promise<void> {
+  async shutdown(reason: string): Promise<void> {
     if (this.stopping) return;
     this.stopping = true;
+    this.log.write("daemon", `shutting down: ${reason}`);
     if (this.busy && this.sessionId) this.rpc.notify("session/cancel", { sessionId: this.sessionId });
     this.terminals.requestStopAll();
     this.rpc.dispose();
@@ -334,14 +402,17 @@ async function daemon(root: string, key: string, cli: string, args: string[]): P
     fs.unlinkSync(lock);
     return daemon(root, key, cli, args);
   }
+  const log = new DaemonLog(agentLog(root, key));
+  daemonLog = log;
+  log.write("daemon", `start pid=${process.pid} key=${key} cli=${cli} cwd=${process.cwd()}`);
   const file = agentSocket(root, key);
   fs.rmSync(file, { force: true });
-  const agent = new Agent(root, key, cli, args, process.cwd());
+  const agent = new Agent(root, key, cli, args, process.cwd(), log);
   const server = net.createServer((socket) => agent.accept(socket));
   process.on("exit", () => { fs.rmSync(file, { force: true }); fs.rmSync(lock, { force: true }); });
-  process.on("SIGTERM", () => void agent.shutdown());
-  process.on("SIGINT", () => void agent.shutdown());
-  server.on("error", () => void agent.shutdown());
+  process.on("SIGTERM", () => void agent.shutdown("SIGTERM"));
+  process.on("SIGINT", () => void agent.shutdown("SIGINT"));
+  server.on("error", (error) => void agent.shutdown(`server error: ${clip(error.message)}`));
   server.listen(file, () => fs.chmodSync(file, 0o600));
 }
 
@@ -399,7 +470,9 @@ async function proxy(root: string, key: string, cli: string, args: string[]): Pr
 const [mode, root, key, cli, ...args] = process.argv.slice(2);
 if ((mode === "daemon" || mode === "proxy") && root && /^[a-f0-9-]{36}$/.test(key) && cli) {
   void (mode === "daemon" ? daemon(root, key, cli, args) : proxy(root, key, cli, args)).catch((error) => {
-    console.error(error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    daemonLog?.write("fatal", clip(message));
+    console.error(message);
     process.exit(1);
   });
 }

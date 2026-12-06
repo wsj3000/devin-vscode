@@ -41,3 +41,4 @@ export function persistenceLocation(cwd: string, cli: string, sessionId?: string
 }
 
 export const agentSocket = (root: string, key: string): string => path.join(root, `${digest(key).slice(0, 16)}.sock`);
+export const agentLog = (root: string, key: string): string => path.join(root, `${key}.log`);
