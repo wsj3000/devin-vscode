@@ -354,6 +354,7 @@ export class AcpClient extends EventEmitter {
   // Devin exposes both `mode` and `model` as config options set through this
   // custom method: { sessionId, configId, value }.
   setConfigOption(sessionId: string, configId: string, value: string | boolean): Promise<{ configOptions?: ConfigOption[] }> {
+    this.emit("log", `[config] ${sessionId} set ${configId}=${value}`);
     return this.rpc("session/set_config_option", { sessionId, configId, value }, QUERY_TIMEOUT_MS);
   }
 

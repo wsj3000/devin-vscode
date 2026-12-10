@@ -2211,4 +2211,17 @@ test("sessions keep running when the window closes by default", posixOnly, async
   assert.strictEqual(client.isPersistent, true);
 });
 
+test("a prompt and a mode change log the mode and model the session has", posixOnly, async () => {
+  const h = createChat({ promptDelay: 100 });
+  await h.ready();
+  const id = await h.startChat("which settings");
+  assert.ok(
+    h.logs.some((line) => line.startsWith(`[prompt] ${id} `) && line.includes("mode=default") && line.includes("model=fusion-claude-opus-5-high-sidekick-swe-2-medium")),
+    "the prompt names the mode and model: " + h.logs.join(" | ")
+  );
+  h.send({ type: "setMode", mode: "plan" });
+  assert.ok(await h.until(() => h.logs.includes(`[config] ${id} set mode=plan`)), "the mode change is logged: " + h.logs.join(" | "));
+  await h.dispose();
+});
+
 test.after(() => cleanup());

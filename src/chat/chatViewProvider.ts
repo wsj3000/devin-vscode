@@ -4353,6 +4353,7 @@ export class ChatController implements AcpHost {
       this.post({ type: "assistantStart" });
     }
     rt.turnCount++;
+    this.log(`[prompt] ${rt.id} ${rt.configOptions?.map((option) => `${option.id}=${option.currentValue}`).join(" ")}`);
     const turn = rt.client.prompt(rt.id, blocks);
     rt.turn = turn;
     try {

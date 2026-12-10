@@ -8,6 +8,11 @@ the commit messages carry the detail.
 > locally. The builds between 0.6.65 and 0.6.91 reached the Marketplace together
 > in 0.6.92.
 
+## [1000100.13.16] - 2026-12-10
+
+### Under the hood
+- Log the mode and model of a session when a prompt is sent and when they change.
+
 ## [1000000.13.16] - 2026-12-05
 
 Coder fork versions concatenate fork major, minor and patch with the upstream major (1, 00, 00, 00), then the upstream minor and patch.
